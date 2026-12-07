@@ -7,9 +7,50 @@ import { GuideView } from './components/GuideView';
 import { createInitialProject } from './lib/constants';
 import type { RenderedVideo, VideoProjectConfig } from './types/qalam';
 
+const PROJECTS_STORAGE_KEY = 'qalam_saved_projects_v1';
+
+function readLocalProjects(): VideoProjectConfig[] {
+  try {
+    const raw = localStorage.getItem(PROJECTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalProjects(projects: VideoProjectConfig[]): void {
+  try {
+    // Strip volatile blob: URLs before writing to localStorage
+    const clean = projects.map((p) => ({
+      ...p,
+      customAudioUrl:
+        p.customAudioUrl && p.customAudioUrl.startsWith('blob:') ? null : p.customAudioUrl,
+      customAudioName:
+        p.customAudioUrl && p.customAudioUrl.startsWith('blob:') ? null : p.customAudioName,
+      customBackgroundUrl:
+        p.customBackgroundUrl && p.customBackgroundUrl.startsWith('blob:')
+          ? null
+          : p.customBackgroundUrl,
+      customBackgroundName:
+        p.customBackgroundUrl && p.customBackgroundUrl.startsWith('blob:')
+          ? null
+          : p.customBackgroundName,
+      customBackgroundType:
+        p.customBackgroundUrl && p.customBackgroundUrl.startsWith('blob:')
+          ? null
+          : p.customBackgroundType,
+    }));
+    localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(clean));
+  } catch {
+    // ignore quota errors
+  }
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('dashboard');
-  const [projects, setProjects] = useState<VideoProjectConfig[]>([]);
+  const [projects, setProjects] = useState<VideoProjectConfig[]>(() => readLocalProjects());
   const [videos, setVideos] = useState<RenderedVideo[]>([]);
   const [activeProject, setActiveProject] = useState<VideoProjectConfig>(() =>
     createInitialProject()
@@ -18,19 +59,29 @@ export default function App() {
 
   async function refreshLibrary() {
     setLoading(true);
+    const localProjects = readLocalProjects();
     try {
       const [projRes, vidRes] = await Promise.all([
-        fetch('/api/projects').then((r) => r.json()),
-        fetch('/api/videos').then((r) => r.json()),
+        fetch('/api/projects').then((r) => (r.ok ? r.json() : { ok: false })),
+        fetch('/api/videos').then((r) => (r.ok ? r.json() : { ok: false })),
       ]);
-      if (projRes.ok && Array.isArray(projRes.projects)) {
-        setProjects(projRes.projects);
-      }
+
+      const serverProjects: VideoProjectConfig[] =
+        projRes.ok && Array.isArray(projRes.projects) ? projRes.projects : [];
+      const mergedMap = new Map<string, VideoProjectConfig>();
+      for (const p of localProjects) mergedMap.set(p.id, p);
+      for (const p of serverProjects) mergedMap.set(p.id, p);
+      const mergedProjects = Array.from(mergedMap.values()).sort((a, b) =>
+        String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))
+      );
+      setProjects(mergedProjects);
+      writeLocalProjects(mergedProjects);
+
       if (vidRes.ok && Array.isArray(vidRes.videos)) {
         setVideos(vidRes.videos);
       }
     } catch {
-      // ignore initial fetch error
+      setProjects(localProjects);
     } finally {
       setLoading(false);
     }
@@ -58,30 +109,72 @@ export default function App() {
   }
 
   async function handleSaveProject(proj: VideoProjectConfig) {
-    const res = await fetch('/api/projects', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(proj),
+    const now = new Date().toISOString();
+    const localSaved: VideoProjectConfig = {
+      ...proj,
+      updatedAt: now,
+      createdAt: proj.createdAt || now,
+    };
+
+    setProjects((prev) => {
+      const exists = prev.some((p) => p.id === localSaved.id);
+      const next = exists
+        ? prev.map((p) => (p.id === localSaved.id ? localSaved : p))
+        : [localSaved, ...prev];
+      writeLocalProjects(next);
+      return next;
     });
-    const data = await res.json();
-    if (res.ok && data.ok && data.project) {
-      setProjects((prev) => {
-        const exists = prev.some((p) => p.id === data.project.id);
-        return exists
-          ? prev.map((p) => (p.id === data.project.id ? data.project : p))
-          : [data.project, ...prev];
+
+    try {
+      const res = await fetch('/api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(localSaved),
       });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.ok && data.project) {
+          setProjects((prev) => {
+            const next = prev.map((p) => (p.id === data.project.id ? data.project : p));
+            writeLocalProjects(next);
+            return next;
+          });
+        }
+      }
+    } catch {
+      // LocalStorage persistence already succeeded
     }
   }
 
   async function handleDeleteProject(id: string) {
-    await fetch(`/api/projects/${id}`, { method: 'DELETE' });
-    setProjects((prev) => prev.filter((p) => p.id !== id));
+    setProjects((prev) => {
+      const next = prev.filter((p) => p.id !== id);
+      writeLocalProjects(next);
+      return next;
+    });
+    try {
+      await fetch(`/api/projects/${id}`, { method: 'DELETE' });
+    } catch {
+      // ignore network/serverless errors
+    }
   }
 
   async function handleDeleteVideo(id: string) {
-    await fetch(`/api/videos/${id}`, { method: 'DELETE' });
+    const target = videos.find((v) => v.id === id);
+    if (target?.fileUrl?.startsWith('blob:')) {
+      URL.revokeObjectURL(target.fileUrl);
+    }
+    if (target?.compressedFileUrl?.startsWith('blob:')) {
+      URL.revokeObjectURL(target.compressedFileUrl);
+    }
     setVideos((prev) => prev.filter((v) => v.id !== id));
+    if (!target?.isClientRendered) {
+      try {
+        await fetch(`/api/videos/${id}`, { method: 'DELETE' });
+      } catch {
+        // ignore network/serverless errors
+      }
+    }
   }
 
   function handleVideoRendered(video: RenderedVideo) {

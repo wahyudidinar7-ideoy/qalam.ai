@@ -10,6 +10,11 @@ import type {
   VideoProjectConfig,
 } from '../types/qalam';
 
+export function getVideoDownloadHref(url: string): string {
+  if (!url) return '#';
+  return url.startsWith('blob:') || url.startsWith('data:') ? url : `${url}?download=1`;
+}
+
 export const KHAT_STYLES: Array<{
   id: KhatStyleId;
   name: string;

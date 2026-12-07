@@ -209,6 +209,8 @@ export interface RenderedVideo {
   compressedFileUrl?: string;
   compressedFileSizeBytes?: number;
   compressedPreset?: CompressionPresetId;
+  isClientRendered?: boolean;
+  mimeType?: string;
   createdAt: string;
 }
 

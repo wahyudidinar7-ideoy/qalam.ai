@@ -1,5 +1,5 @@
 import { Download, Film, FolderOpen, Play, Plus } from 'lucide-react';
-import { BACKGROUND_THEMES, KHAT_STYLES } from '../lib/constants';
+import { BACKGROUND_THEMES, KHAT_STYLES, getVideoDownloadHref } from '../lib/constants';
 import type { RenderedVideo, VideoProjectConfig } from '../types/qalam';
 
 interface DashboardViewProps {
@@ -104,11 +104,12 @@ export function DashboardView({
                     </p>
                   </div>
                   <a
-                    href={`${latestVideo.fileUrl}?download=1`}
+                    href={getVideoDownloadHref(latestVideo.compressedFileUrl || latestVideo.fileUrl)}
+                    download={latestVideo.compressedFileName || latestVideo.fileName}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-400/10 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-400/20 transition-colors shrink-0 whitespace-nowrap"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    MP4
+                    Video
                   </a>
                 </div>
               </div>
@@ -223,11 +224,12 @@ export function DashboardView({
                       </p>
                     </div>
                     <a
-                      href={`${v.fileUrl}?download=1`}
+                      href={getVideoDownloadHref(v.compressedFileUrl || v.fileUrl)}
+                      download={v.compressedFileName || v.fileName}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-amber-400/60 hover:text-amber-200 transition-colors shrink-0 whitespace-nowrap"
                     >
                       <Download className="h-3.5 w-3.5" />
-                      Unduh MP4
+                      Unduh Video
                     </a>
                   </div>
                 );

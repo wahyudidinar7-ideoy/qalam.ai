@@ -31,6 +31,7 @@ import {
   LIVING_BACKGROUND_TEMPLATES,
   VERIFIED_QARIS,
   buildFlexibleTimeline,
+  getVideoDownloadHref,
   splitTranslationIntoPhrases,
   syncTranslationPhrasesWithVoice,
 } from '../lib/constants';
@@ -41,7 +42,11 @@ import {
   syncBackgroundVideoLive,
 } from '../lib/calligraphyEngine';
 import { qalamAudio } from '../lib/audioEngine';
-import { exportProjectToMp4 } from '../lib/videoExporter';
+import {
+  compressClientVideo,
+  exportProjectToMp4,
+  getBackendCapabilities,
+} from '../lib/videoExporter';
 import type {
   AyatItem,
   CanvasTextHitBox,
@@ -646,25 +651,41 @@ export function StudioView({
   async function handleUploadCustomAudio(file: File) {
     setUploadingAudio(true);
     try {
-      const resp = await fetch('/api/audio/upload', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/octet-stream',
-          'X-Filename': file.name,
-        },
-        body: file,
-      });
-      const data = await resp.json();
-      if (!resp.ok || !data.ok) {
-        throw new Error(data.error || 'Gagal mengunggah audio.');
+      const caps = await getBackendCapabilities();
+      if (!caps.serverless) {
+        try {
+          const resp = await fetch('/api/audio/upload', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/octet-stream',
+              'X-Filename': file.name,
+            },
+            body: file,
+          });
+          if (resp.ok) {
+            const data = await resp.json();
+            if (data.ok && data.url) {
+              onChangeProject({
+                ...project,
+                customAudioUrl: data.url,
+                customAudioName: data.fileName,
+              });
+              return;
+            }
+          }
+        } catch {
+          // Fall through to direct browser object URL
+        }
       }
+
+      const localUrl = URL.createObjectURL(file);
       onChangeProject({
         ...project,
-        customAudioUrl: data.url,
-        customAudioName: data.fileName,
+        customAudioUrl: localUrl,
+        customAudioName: file.name,
       });
     } catch (err: any) {
-      setAiError(err?.message || 'Gagal mengunggah file audio.');
+      setAiError(err?.message || 'Gagal memuat file audio.');
     } finally {
       setUploadingAudio(false);
     }
@@ -784,6 +805,19 @@ export function StudioView({
     setCompressing(true);
     setCompressError(null);
     try {
+      const caps = await getBackendCapabilities();
+      if (renderedResult.isClientRendered || caps.serverless || !caps.ffmpegAvailable) {
+        const updated = await compressClientVideo(
+          renderedResult,
+          preset,
+          project,
+          (st) => setRenderStatus(st)
+        );
+        setRenderedResult(updated);
+        onVideoUpdated(updated);
+        return;
+      }
+
       const resp = await fetch(`/api/videos/${renderedResult.id}/compress`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -896,30 +930,81 @@ export function StudioView({
     setUploadingBg(true);
     setBgUploadError(null);
     try {
-      const resp = await fetch('/api/background/upload', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/octet-stream',
-          'X-Filename': file.name,
-        },
-        body: file,
-      });
-      const data = await resp.json();
-      if (!resp.ok || !data.ok) {
-        throw new Error(data.error || 'Gagal mengunggah background dari PC.');
+      const lower = file.name.toLowerCase();
+      const isVideo =
+        file.type.startsWith('video/') ||
+        lower.endsWith('.mp4') ||
+        lower.endsWith('.webm') ||
+        lower.endsWith('.mov');
+      const isImage =
+        file.type.startsWith('image/') ||
+        lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.png') ||
+        lower.endsWith('.webp');
+
+      if (!isImage && !isVideo) {
+        throw new Error(
+          'Format tidak didukung. Gunakan gambar (JPG, PNG, WEBP) atau video (MP4, WEBM, MOV).'
+        );
       }
-      await loadBackgroundMedia(data.url, data.mediaType);
+
+      const mediaType: 'image' | 'video' = isVideo ? 'video' : 'image';
+      const caps = await getBackendCapabilities();
+
+      if (!caps.serverless) {
+        try {
+          const resp = await fetch('/api/background/upload', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/octet-stream',
+              'X-Filename': file.name,
+            },
+            body: file,
+          });
+          if (resp.ok) {
+            const data = await resp.json();
+            if (data.ok && data.url) {
+              await loadBackgroundMedia(data.url, data.mediaType);
+              onChangeProject({
+                ...project,
+                customBackgroundUrl: data.url,
+                customBackgroundName: data.fileName,
+                customBackgroundType: data.mediaType,
+              });
+              if (closeModal) setShowTemplateSearch(false);
+              return;
+            }
+          }
+        } catch {
+          // Fall back seamlessly to local browser media URL
+        }
+      }
+
+      let localUrl: string;
+      if (mediaType === 'image' && file.size <= 2 * 1024 * 1024) {
+        localUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(new Error('Gagal membaca gambar dari PC.'));
+          reader.readAsDataURL(file);
+        });
+      } else {
+        localUrl = URL.createObjectURL(file);
+      }
+
+      await loadBackgroundMedia(localUrl, mediaType);
       onChangeProject({
         ...project,
-        customBackgroundUrl: data.url,
-        customBackgroundName: data.fileName,
-        customBackgroundType: data.mediaType,
+        customBackgroundUrl: localUrl,
+        customBackgroundName: file.name,
+        customBackgroundType: mediaType,
       });
       if (closeModal) {
         setShowTemplateSearch(false);
       }
     } catch (err: any) {
-      setBgUploadError(err?.message || 'Gagal mengunggah file background.');
+      setBgUploadError(err?.message || 'Gagal memuat file background.');
     } finally {
       setUploadingBg(false);
     }
@@ -2919,16 +3004,23 @@ export function StudioView({
                   ) : (
                     <Film className="h-4 w-4" />
                   )}
-                  {rendering ? 'MERENDER MP4...' : 'RENDER VIDEO'}
+                  {rendering ? 'MERENDER VIDEO...' : 'RENDER VIDEO'}
                 </button>
 
                 {renderedResult && (
                   <a
-                    href={`${renderedResult.compressedFileUrl || renderedResult.fileUrl}?download=1`}
+                    href={getVideoDownloadHref(
+                      renderedResult.compressedFileUrl || renderedResult.fileUrl
+                    )}
+                    download={renderedResult.compressedFileName || renderedResult.fileName}
                     className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 transition-colors whitespace-nowrap"
                   >
                     <Download className="h-4 w-4" />
-                    {renderedResult.compressedFileUrl ? 'DOWNLOAD MP4 KOMPRES' : 'DOWNLOAD MP4'}
+                    {renderedResult.compressedFileUrl
+                      ? 'DOWNLOAD VIDEO KOMPRES'
+                      : renderedResult.fileName.endsWith('.webm')
+                        ? 'DOWNLOAD VIDEO'
+                        : 'DOWNLOAD MP4'}
                   </a>
                 )}
               </div>
@@ -2966,10 +3058,11 @@ export function StudioView({
                               : ''}
                           </span>
                           <a
-                            href={`${renderedResult.fileUrl}?download=1`}
+                            href={getVideoDownloadHref(renderedResult.fileUrl)}
+                            download={renderedResult.fileName}
                             className="text-slate-300 hover:text-amber-200 underline whitespace-nowrap"
                           >
-                            Unduh Full HD Asli
+                            Unduh Kualitas Asli
                           </a>
                         </div>
 
@@ -3039,11 +3132,14 @@ export function StudioView({
 
                             {renderedResult.compressedFileUrl && (
                               <a
-                                href={`${renderedResult.compressedFileUrl}?download=1`}
+                                href={getVideoDownloadHref(renderedResult.compressedFileUrl)}
+                                download={
+                                  renderedResult.compressedFileName || renderedResult.fileName
+                                }
                                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 whitespace-nowrap"
                               >
                                 <Download className="h-3.5 w-3.5" />
-                                Download MP4 Kompres (
+                                Download Video Kompres (
                                 {(
                                   (renderedResult.compressedFileSizeBytes || 0) /
                                   (1024 * 1024)

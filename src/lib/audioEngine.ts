@@ -58,6 +58,10 @@ export class QalamAudioEngine {
     return this.ctx;
   }
 
+  public getVoiceBuffer(): AudioBuffer | null {
+    return this.mergedVoiceBuffer;
+  }
+
   public stop(): void {
     for (const node of this.activeSources) {
       try {

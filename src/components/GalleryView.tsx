@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Download, FolderOpen, Loader2, Minimize2, Trash2 } from 'lucide-react';
-import { KHAT_STYLES } from '../lib/constants';
+import { KHAT_STYLES, getVideoDownloadHref } from '../lib/constants';
+import { compressClientVideo, getBackendCapabilities } from '../lib/videoExporter';
 import type { CompressionPresetId, RenderedVideo, VideoProjectConfig } from '../types/qalam';
 
 interface GalleryViewProps {
@@ -31,6 +32,14 @@ export function GalleryView({
     setCompressingId(video.id);
     setCompressError(null);
     try {
+      const caps = await getBackendCapabilities();
+      if (video.isClientRendered || caps.serverless || !caps.ffmpegAvailable) {
+        const matchingProject = projects.find((p) => p.id === video.projectId);
+        const updated = await compressClientVideo(video, preset, matchingProject);
+        onVideoUpdated(updated);
+        return;
+      }
+
       const resp = await fetch(`/api/videos/${video.id}/compress`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -169,7 +178,8 @@ export function GalleryView({
                       <div className="flex flex-wrap items-center gap-1.5">
                         {v.compressedFileUrl ? (
                           <a
-                            href={`${v.compressedFileUrl}?download=1`}
+                            href={getVideoDownloadHref(v.compressedFileUrl)}
+                            download={v.compressedFileName || v.fileName}
                             className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-300 whitespace-nowrap"
                           >
                             <Download className="h-3.5 w-3.5" />
@@ -177,7 +187,8 @@ export function GalleryView({
                           </a>
                         ) : null}
                         <a
-                          href={`${v.fileUrl}?download=1`}
+                          href={getVideoDownloadHref(v.fileUrl)}
+                          download={v.fileName}
                           className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap ${
                             v.compressedFileUrl
                               ? 'border border-emerald-800 text-slate-200 hover:border-amber-400/60'
@@ -185,7 +196,11 @@ export function GalleryView({
                           }`}
                         >
                           <Download className="h-3.5 w-3.5" />
-                          {v.compressedFileUrl ? 'Full HD' : 'Download MP4'}
+                          {v.compressedFileUrl
+                            ? 'Asli'
+                            : v.fileName.endsWith('.webm')
+                              ? 'Download Video'
+                              : 'Download MP4'}
                         </a>
                       </div>
                       <button
