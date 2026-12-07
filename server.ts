@@ -1,11 +1,15 @@
 import express from 'express';
 import path from 'path';
-import { createApiApp } from './server/createApp.ts';
+import type { ServerCapabilities } from './server/createApp';
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT_DIR = process.cwd();
 
 async function startServer() {
+  const appModuleUrl = new URL('./server/createApp.ts', import.meta.url).href;
+  const { createApiApp } = (await import(appModuleUrl)) as {
+    createApiApp: () => { app: express.Express; capabilities: ServerCapabilities };
+  };
   const { app } = createApiApp();
 
   // Vite middleware in dev, static serving in production
