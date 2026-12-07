@@ -1,0 +1,8 @@
+{
+  "name": "QALAM AI – Generator Video Kaligrafi Al-Qur'an",
+  "description": "Studio produksi video kaligrafi Al-Qur'an 30 detik otomatis dengan animasi pena kaligrafi, lantunan qari terverifikasi, terjemahan bahasa Indonesia tersinkronisasi, dan ekspor MP4 Full HD.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

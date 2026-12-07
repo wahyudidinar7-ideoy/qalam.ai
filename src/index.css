@@ -1,0 +1,66 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-display: "Cormorant Garamond", Georgia, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: #060b09;
+    color: #f1f5f9;
+    letter-spacing: 0.005em;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-khat-naskhi {
+  font-family: "Amiri", serif;
+}
+
+.font-khat-tsuluts {
+  font-family: "Scheherazade New", serif;
+}
+
+.font-khat-diwani {
+  font-family: "Mirza", serif;
+}
+
+.font-khat-kufi {
+  font-family: "Reem Kufi", sans-serif;
+}
+
+.font-khat-farisi {
+  font-family: "Gulzar", serif;
+}
+
+.font-khat-riqah {
+  font-family: "Aref Ruqaa", serif;
+}
+
+/* Subtle Islamic geometric pattern overlay for studio panels */
+.islamic-lattice-bg {
+  background-image: radial-gradient(circle at 1px 1px, rgba(212, 175, 55, 0.07) 1px, transparent 0);
+  background-size: 28px 28px;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #08100d;
+}
+::-webkit-scrollbar-thumb {
+  background: #1a332a;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #284e40;
+}
